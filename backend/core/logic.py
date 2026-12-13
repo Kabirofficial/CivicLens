@@ -4,7 +4,7 @@ from geopy.geocoders import Nominatim
 DEPT_ROADS = "Roads Dept"
 DEPT_WASTE = "Sanitation Dept"
 
-geolocator = Nominatim(user_agent="CivicLens_Project_v1")
+geolocator = Nominatim(user_agent="CivicLens_Project_v1", timeout=2)
 
 
 def calculate_distance(lat1, lon1, lat2, lon2):

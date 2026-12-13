@@ -20,8 +20,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import { useToast } from "../components/ui/toast-context";
-
-const API_URL = "http://127.0.0.1:8000";
+import { API_URL } from "../lib/api";
 
 export default function AdminDashboard() {
   const [reports, setReports] = useState([]);

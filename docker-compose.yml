@@ -1,0 +1,88 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-civiclens}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-civiclens}
+      POSTGRES_DB: ${POSTGRES_DB:-civiclens}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-civiclens} -d ${POSTGRES_DB:-civiclens}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-civiclens}:${POSTGRES_PASSWORD:-civiclens}@db:5432/${POSTGRES_DB:-civiclens}
+      SECRET_KEY: ${SECRET_KEY:-civiclens-docker-dev-secret}
+      SUPER_ADMIN_USER: ${SUPER_ADMIN_USER:-admin}
+      SUPER_ADMIN_PASS: ${SUPER_ADMIN_PASS:-admin123}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      TASK_QUEUE_BACKEND: celery
+      REDIS_URL: redis://redis:6379/0
+      UPLOAD_DIR: /shared/uploads
+    volumes:
+      - shared_uploads:/shared/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build:
+      context: ./backend
+    command: celery -A workers.celery_app worker --loglevel=info --concurrency=2
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-civiclens}:${POSTGRES_PASSWORD:-civiclens}@db:5432/${POSTGRES_DB:-civiclens}
+      SECRET_KEY: ${SECRET_KEY:-civiclens-docker-dev-secret}
+      SUPER_ADMIN_USER: ${SUPER_ADMIN_USER:-admin}
+      SUPER_ADMIN_PASS: ${SUPER_ADMIN_PASS:-admin123}
+      TASK_QUEUE_BACKEND: celery
+      REDIS_URL: redis://redis:6379/0
+      UPLOAD_DIR: /shared/uploads
+    volumes:
+      - shared_uploads:/shared/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  shared_uploads:

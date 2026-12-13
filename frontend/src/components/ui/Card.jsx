@@ -1,19 +1,15 @@
-/* eslint-disable no-unused-vars */
-import { motion } from "framer-motion";
 import { cn } from "../../lib/utils";
 
 export default function Card({ className, children, ...props }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
+    <div
       className={cn(
-        "bg-slate-900/50 backdrop-blur-xl border border-white/10 rounded-2xl p-6 shadow-xl",
+        "bg-white border border-slate-200/80 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.05),0_12px_28px_-12px_rgba(0,109,183,0.08)]",
         className
       )}
       {...props}
     >
       {children}
-    </motion.div>
+    </div>
   );
 }

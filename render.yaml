@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: civiclens-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: civiclens-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: SUPER_ADMIN_USER
+        value: admin
+      - key: SUPER_ADMIN_PASS
+        sync: false
+      - key: TASK_QUEUE_BACKEND
+        value: background
+      - key: CORS_ORIGINS
+        value: "*"
+
+databases:
+  - name: civiclens-db
+    plan: free
+    postgresMajorVersion: "16"

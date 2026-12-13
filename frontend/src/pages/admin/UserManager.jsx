@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { useToast } from "../../components/ui/toast-context";
 import {
@@ -11,8 +12,15 @@ import {
   ChevronDown,
 } from "lucide-react";
 import Button from "../../components/ui/Button";
+import Card from "../../components/ui/Card";
+import { API_URL } from "../../lib/api";
 
-const API_URL = "http://127.0.0.1:8000";
+const DEPARTMENTS = [
+  "Roads Dept",
+  "Sanitation Dept",
+  "Parks Dept",
+  "Water Dept",
+];
 
 export default function UserManager() {
   const [users, setUsers] = useState([]);
@@ -24,8 +32,10 @@ export default function UserManager() {
   });
   const [editingUser, setEditingUser] = useState(null);
   const [editForm, setEditForm] = useState({});
+  const [confirmDelete, setConfirmDelete] = useState(null);
 
   const { toast } = useToast();
+  const navigate = useNavigate();
   const token = localStorage.getItem("token");
 
   const fetchUsers = useCallback(async () => {
@@ -34,24 +44,38 @@ export default function UserManager() {
         headers: { Authorization: `Bearer ${token}` },
       });
       setUsers(res.data);
-    } catch {
+    } catch (err) {
+      if (err.response?.status === 401) {
+        localStorage.clear();
+        navigate("/admin");
+        return;
+      }
       toast.error("Failed to load users.");
     }
-  }, [token, toast]);
+  }, [token, toast, navigate]);
 
   useEffect(() => {
-    const initUsers = async () => {
-      try {
-        const res = await axios.get(`${API_URL}/admin/users`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        setUsers(res.data);
-      } catch {
+    let active = true;
+    axios
+      .get(`${API_URL}/admin/users`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      .then((res) => {
+        if (active) setUsers(res.data);
+      })
+      .catch((err) => {
+        if (!active) return;
+        if (err.response?.status === 401) {
+          localStorage.clear();
+          navigate("/admin");
+          return;
+        }
         toast.error("Failed to load users.");
-      }
+      });
+    return () => {
+      active = false;
     };
-    initUsers();
-  }, [token, toast]);
+  }, [token, toast, navigate]);
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
@@ -73,12 +97,12 @@ export default function UserManager() {
   };
 
   const handleDeleteUser = async (username) => {
-    if (!window.confirm(`Are you sure you want to delete ${username}?`)) return;
     try {
       await axios.delete(`${API_URL}/admin/user/${username}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      setUsers(users.filter((u) => u.username !== username));
+      setUsers((prev) => prev.filter((u) => u.username !== username));
+      setConfirmDelete(null);
       toast.info("User deleted.");
     } catch {
       toast.error("Failed to delete user.");
@@ -86,6 +110,7 @@ export default function UserManager() {
   };
 
   const startEditing = (user) => {
+    setConfirmDelete(null);
     setEditingUser(user.username);
     setEditForm({ ...user, password: "" });
   };
@@ -94,11 +119,10 @@ export default function UserManager() {
     try {
       const updateData = {};
       if (editForm.password) updateData.password = editForm.password;
-      if (
-        editForm.department !==
-        users.find((u) => u.username === editingUser).department
-      )
+      const original = users.find((u) => u.username === editingUser);
+      if (original && editForm.department !== original.department) {
         updateData.department = editForm.department;
+      }
 
       await axios.patch(`${API_URL}/admin/user/${editingUser}`, updateData, {
         headers: { Authorization: `Bearer ${token}` },
@@ -114,26 +138,26 @@ export default function UserManager() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-2xl font-bold text-[#333333] tracking-tight">
+        <h2 className="text-2xl font-bold text-slate-900 tracking-tight">
           Personnel Management
         </h2>
-        <p className="text-gray-500 text-sm">
-          Manage system access, departments, and roles.
+        <p className="text-slate-500 text-sm">
+          Manage system access, department scopes, and roles.
         </p>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-8">
-        <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200 h-fit">
-          <h3 className="text-[#333333] font-bold text-lg mb-6 flex items-center gap-2 border-b border-gray-100 pb-2">
+      <div className="grid lg:grid-cols-3 gap-6 items-start">
+        <Card className="p-6">
+          <h3 className="text-slate-900 font-bold text-base mb-5 flex items-center gap-2 border-b border-slate-100 pb-3">
             <Shield size={18} className="text-[#006DB7]" /> Add New Personnel
           </h3>
           <form onSubmit={handleCreateUser} className="space-y-4">
             <div>
-              <label className="text-xs font-semibold text-gray-600 uppercase block mb-1">
+              <label className="text-xs font-semibold text-slate-600 uppercase block mb-1.5">
                 Employee ID
               </label>
               <input
-                className="w-full bg-gray-50 border border-gray-300 p-2.5 rounded text-sm outline-none focus:border-[#006DB7]"
+                className="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-sm outline-none focus:bg-white focus:border-[#006DB7]"
                 value={newUser.username}
                 onChange={(e) =>
                   setNewUser({ ...newUser, username: e.target.value })
@@ -143,79 +167,78 @@ export default function UserManager() {
               />
             </div>
             <div>
-              <label className="text-xs font-semibold text-gray-600 uppercase block mb-1">
+              <label className="text-xs font-semibold text-slate-600 uppercase block mb-1.5">
                 Password
               </label>
               <input
-                className="w-full bg-gray-50 border border-gray-300 p-2.5 rounded text-sm outline-none focus:border-[#006DB7]"
+                className="w-full bg-slate-50 border border-slate-200 p-2.5 rounded-xl text-sm outline-none focus:bg-white focus:border-[#006DB7]"
                 type="password"
                 value={newUser.password}
                 onChange={(e) =>
                   setNewUser({ ...newUser, password: e.target.value })
                 }
-                placeholder="••••••"
+                placeholder="••••••••"
                 required
               />
             </div>
             <div>
-              <label className="text-xs font-semibold text-gray-600 uppercase block mb-1">
+              <label className="text-xs font-semibold text-slate-600 uppercase block mb-1.5">
                 Department
               </label>
               <div className="relative">
                 <select
-                  className="w-full bg-gray-50 border border-gray-300 p-2.5 rounded text-sm outline-none appearance-none"
+                  className="w-full bg-slate-50 border border-slate-200 p-2.5 pr-8 rounded-xl text-sm outline-none appearance-none focus:bg-white focus:border-[#006DB7]"
                   value={newUser.department}
                   onChange={(e) =>
-                    setNewUser({
-                      ...newUser,
-                      department: e.target.value,
-                    })
+                    setNewUser({ ...newUser, department: e.target.value })
                   }
                 >
-                  <option value="Roads Dept">Roads Dept</option>
-                  <option value="Sanitation Dept">Sanitation Dept</option>
-                  <option value="Parks Dept">Parks Dept</option>
-                  <option value="Water Dept">Water Dept</option>
+                  {DEPARTMENTS.map((dept) => (
+                    <option key={dept} value={dept}>
+                      {dept}
+                    </option>
+                  ))}
                 </select>
-                <ChevronDown className="absolute right-3 top-3 w-4 h-4 text-gray-500 pointer-events-none" />
+                <ChevronDown className="absolute right-3 top-3 w-4 h-4 text-slate-500 pointer-events-none" />
               </div>
             </div>
-            <Button type="submit" size="sm" className="w-full mt-4">
+            <Button type="submit" size="md" className="w-full">
               <Users size={16} /> Create User Account
             </Button>
           </form>
-        </div>
+        </Card>
 
-        <div className="lg:col-span-2 bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-          <div className="p-6 border-b border-gray-100">
-            <h3 className="text-[#333333] font-bold text-lg flex items-center gap-2">
-              <Users size={18} className="text-[#006DB7]" /> Active Personnel
+        <Card className="lg:col-span-2 overflow-hidden">
+          <div className="p-5 border-b border-slate-100">
+            <h3 className="text-slate-900 font-bold text-base flex items-center gap-2">
+              <Users size={18} className="text-[#006DB7]" /> Active Personnel (
+              {users.length})
             </h3>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="bg-gray-50 text-gray-600 border-b border-gray-200">
+              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                 <tr>
-                  <th className="px-6 py-3 font-semibold">User / ID</th>
-                  <th className="px-6 py-3 font-semibold">Department</th>
-                  <th className="px-6 py-3 font-semibold text-right">
+                  <th className="px-6 py-3.5 font-semibold">User / ID</th>
+                  <th className="px-6 py-3.5 font-semibold">Department</th>
+                  <th className="px-6 py-3.5 font-semibold text-right">
                     Actions
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-slate-100">
                 {users.map((user) => (
-                  <tr key={user.username} className="group hover:bg-gray-50">
+                  <tr key={user.username} className="hover:bg-slate-50/70">
                     <td className="px-6 py-4">
                       {editingUser === user.username ? (
-                        <div className="flex flex-col gap-1">
-                          <span className="font-bold text-gray-400">
+                        <div className="flex flex-col gap-1.5">
+                          <span className="font-bold text-slate-500">
                             {user.username}
                           </span>
                           <input
                             type="password"
                             placeholder="New Password"
-                            className="text-xs border rounded p-1"
+                            className="text-xs border border-slate-300 rounded-lg p-1.5"
                             value={editForm.password}
                             onChange={(e) =>
                               setEditForm({
@@ -226,7 +249,7 @@ export default function UserManager() {
                           />
                         </div>
                       ) : (
-                        <span className="font-bold text-gray-800">
+                        <span className="font-bold text-slate-800">
                           {user.username}
                         </span>
                       )}
@@ -234,8 +257,8 @@ export default function UserManager() {
                     <td className="px-6 py-4">
                       {editingUser === user.username ? (
                         <select
-                          className="bg-white border p-1 rounded text-xs w-full"
-                          value={editForm.department}
+                          className="bg-white border border-slate-300 p-1.5 rounded-lg text-xs w-full"
+                          value={editForm.department || "Roads Dept"}
                           onChange={(e) =>
                             setEditForm({
                               ...editForm,
@@ -243,15 +266,14 @@ export default function UserManager() {
                             })
                           }
                         >
-                          <option value="Roads Dept">Roads Dept</option>
-                          <option value="Sanitation Dept">
-                            Sanitation Dept
-                          </option>
-                          <option value="Parks Dept">Parks Dept</option>
-                          <option value="Water Dept">Water Dept</option>
+                          {DEPARTMENTS.map((dept) => (
+                            <option key={dept} value={dept}>
+                              {dept}
+                            </option>
+                          ))}
                         </select>
                       ) : (
-                        <span className="inline-block px-2 py-1 rounded bg-blue-50 text-blue-700 text-xs font-semibold">
+                        <span className="inline-block px-2.5 py-1 rounded-full bg-blue-50 text-[#006DB7] text-xs font-semibold border border-blue-100">
                           {user.department || "Super Admin"}
                         </span>
                       )}
@@ -262,38 +284,55 @@ export default function UserManager() {
                           <>
                             <button
                               onClick={handleUpdateUser}
-                              className="text-green-600 hover:bg-green-100 p-1.5 rounded transition-colors"
+                              className="text-emerald-600 hover:bg-emerald-50 p-1.5 rounded-lg transition-colors"
+                              title="Save"
                             >
                               <Save size={16} />
                             </button>
                             <button
                               onClick={() => setEditingUser(null)}
-                              className="text-gray-500 hover:bg-gray-100 p-1.5 rounded transition-colors"
+                              className="text-slate-500 hover:bg-slate-100 p-1.5 rounded-lg transition-colors"
+                              title="Cancel"
                             >
                               <X size={16} />
                             </button>
                           </>
+                        ) : user.role !== "super_admin" ? (
+                          confirmDelete === user.username ? (
+                            <>
+                              <button
+                                onClick={() => handleDeleteUser(user.username)}
+                                className="px-2.5 py-1 text-xs font-semibold bg-red-600 text-white rounded-lg hover:bg-red-700"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                onClick={() => setConfirmDelete(null)}
+                                className="px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                onClick={() => startEditing(user)}
+                                className="text-[#006DB7] hover:bg-blue-50 p-1.5 rounded-lg transition-colors"
+                                title="Edit"
+                              >
+                                <Pencil size={16} />
+                              </button>
+                              <button
+                                onClick={() => setConfirmDelete(user.username)}
+                                className="text-red-600 hover:bg-red-50 p-1.5 rounded-lg transition-colors"
+                                title="Delete"
+                              >
+                                <Trash2 size={16} />
+                              </button>
+                            </>
+                          )
                         ) : (
-                          <>
-                            {user.role !== "super_admin" && (
-                              <>
-                                <button
-                                  onClick={() => startEditing(user)}
-                                  className="text-blue-600 hover:bg-blue-50 p-1.5 rounded transition-colors"
-                                >
-                                  <Pencil size={16} />
-                                </button>
-                                <button
-                                  onClick={() =>
-                                    handleDeleteUser(user.username)
-                                  }
-                                  className="text-red-600 hover:bg-red-50 p-1.5 rounded transition-colors"
-                                >
-                                  <Trash2 size={16} />
-                                </button>
-                              </>
-                            )}
-                          </>
+                          <span className="text-xs text-slate-400">Protected</span>
                         )}
                       </div>
                     </td>
@@ -302,7 +341,7 @@ export default function UserManager() {
               </tbody>
             </table>
           </div>
-        </div>
+        </Card>
       </div>
     </div>
   );

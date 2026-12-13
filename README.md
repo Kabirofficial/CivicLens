@@ -1,16 +1,59 @@
-# 🏙️ CivicLens - AI-Powered Smart City Infrastructure Platform
+# 🏙️ CivicLens — AI-Powered Smart City Infrastructure Platform
 
-![Status](https://img.shields.io/badge/Status-MVP_Complete-success?style=for-the-badge)
-![Python](https://img.shields.io/badge/Python-3.10+-yellow?style=for-the-badge&logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/Backend-FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
-![React](https://img.shields.io/badge/Frontend-React_Vite-61DAFB?style=for-the-badge&logo=react&logoColor=black)
-![AI](https://img.shields.io/badge/AI-YOLOv8-blueviolet?style=for-the-badge)
+![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Async_API-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![Celery](https://img.shields.io/badge/Celery-Redis_Queue-37814A?style=for-the-badge&logo=celery&logoColor=white)
+![PostGIS](https://img.shields.io/badge/PostgreSQL-PostGIS-336791?style=for-the-badge&logo=postgresql&logoColor=white)
+![React](https://img.shields.io/badge/React_19-Vite_Tailwind-61DAFB?style=for-the-badge&logo=react&logoColor=black)
+![YOLOv8](https://img.shields.io/badge/Vision-YOLOv8-7C3AED?style=for-the-badge)
+![Pytest](https://img.shields.io/badge/Tests-10_Passing-16A34A?style=for-the-badge&logo=pytest&logoColor=white)
 
-**CivicLens** is a next-generation civic reporting platform enabling citizens to report infrastructure issues directly to municipal authorities. By leveraging **Computer Vision (YOLOv8)**, CivicLens validates reports instantly, ensuring accuracy, actionability, and precise geo-tagging.
+**CivicLens** is an AI-verified civic infrastructure reporting platform. Citizens upload road or sanitation issue photos with GPS coordinates; an asynchronous worker pipeline validates each image using a custom **YOLOv8** model, blocks duplicate reports within a **100 m / 7-day** geospatial radius, and routes verified tickets to the responsible municipal department.
 
 ---
 
-## 📸 Project Screenshots
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    UI["React + Vite Client"] -->|"POST /report (202 Accepted)"| API["FastAPI Backend"]
+    UI -->|"GET /report/status/{job_id}"| API
+    API -->|"Enqueue job_id"| Q{"Task Queue"}
+    Q -->|"Docker / Prod (Celery + Redis)"| W["Celery Worker"]
+    Q -->|"Lightweight Fallback"| BG["FastAPI BackgroundTasks"]
+    W -->|"YOLOv8 best.pt"| CV["Vision Validator"]
+    BG -->|"YOLOv8 best.pt"| CV
+    CV -->|"ST_DWithin (100m, 7d)"| DB[("PostgreSQL + PostGIS")]
+    API -->|"SQLAlchemy Async"| DB
+```
+
+### Key Engineering Upgrades
+- **Non-Blocking Async Inference Queue:** `POST /report` immediately validates image headers, persists a `ValidationJob` (`pending`), and returns `202 Accepted` with a `job_id`. Workers transition jobs through `pending` → `processing` → `verified` / `duplicate` / `rejected` / `failed` while the frontend polls `GET /report/status/{job_id}`.
+- **Dual Queue Backend:** Runs **Celery + Redis** out of the box in Docker Compose (`TASK_QUEUE_BACKEND=celery`) and automatically falls back to **FastAPI `BackgroundTasks`** when no Redis broker is configured (ideal for local runs, `pytest`, or single-container deployments).
+- **Geospatial Optimization (PostGIS + Indexed Bounding Box):**
+  - On PostgreSQL, `init_db()` enables `postgis`, adds a `geography(Point, 4326)` column (`geom`) synced by trigger, builds a **GiST spatial index** (`ix_reports_geom`), and queries duplicates/nearby reports via `ST_DWithin` + `ST_Distance`.
+  - On SQLite, queries pre-filter using a **composite B-tree bounding-box index** (`ix_reports_cat_ts_lat_lon`, `ix_reports_lat_lon`) before running exact Haversine checks only on local candidates.
+- **Role-Based Access Control (RBAC):** OAuth2 + JWT authentication separating `super_admin` (full system + team CRUD) and `dept_admin` (scoped strictly to their own department's report queue and status updates).
+
+---
+
+## 📊 Geospatial Latency Benchmark
+
+Measured with [`backend/scripts/benchmark_geo.py`](backend/scripts/benchmark_geo.py) across **12,000 simulated reports** (`50` randomized 100 m duplicate-radius queries, SQLite dialect):
+
+| Query Strategy | Mean (ms) | p50 (ms) | p95 (ms) | Max (ms) |
+|---|---:|---:|---:|---:|
+| Legacy Python Haversine Scan | 25.539 | 23.363 | 42.263 | 43.806 |
+| **Indexed B-Tree Bounding Box + Haversine** | **0.661** | **0.625** | **0.817** | **1.387** |
+
+To benchmark **PostGIS `ST_DWithin` (GiST)** against PostgreSQL in Docker:
+```bash
+docker compose exec backend python scripts/benchmark_geo.py --rows 12000 --queries 50 --database-url postgresql+psycopg2://civiclens:civiclens@db:5432/civiclens
+```
+
+---
+
+## 📸 Screenshots
 
 ### 📱 Citizen App (Mobile)
 | Home Screen | Report Management | Side Bar | User Management |
@@ -18,142 +61,124 @@
 | <img src="screenshots/mobile%201.jpg" width="200" /> | <img src="screenshots/mobile%202.jpg" width="200" /> | <img src="screenshots/mobile%203.jpg" width="200" /> | <img src="screenshots/mobile%204.jpg" width="200" /> |
 
 ### 💻 Admin Dashboard (Desktop)
-| Dashboard Overview | Homepage |
+| Reports Management | Citizen Portal |
 |:---:|:---:|
 | <img src="screenshots/window%201.png" width="100%" /> | <img src="screenshots/window%202.png" width="100%" /> |
-| *Visual Map & Stats* | *Report Management* |
-
----
-
-## 🚀 Key Features
-
-### For Citizens 🤳
--   **AI Auto-Validation:** Real-time validation using a custom **YOLOv8** model to detect issues (e.g., potholes) and reject invalid images instantly.
--   **Smart Geolocation:** Precise Latitude/Longitude tagging to pin issues on the city map.
--   **Duplicate Prevention:** Checks a **100m radius** for existing reports within the last 7 days to prevent duplicates.
--   **Nearby Alerts:** View active infrastructure issues reported by others in the vicinity.
-
-### For Municipal Authorities 🏛️
--   **Role-Based Access Control (RBAC):**
-    -   **Super Admin:** Manage the entire system and create department users.
-    -   **Department Admin:** View restricted to specific teams (e.g., "Roads", "Sanitation").
--   **Interactive Map Dashboard:** Visualize problem hotspots with Google Maps integration.
--   **Lifecycle Management:** Track status: `Submitted` ➝ `Fixing` ➝ `Fixed` ➝ `False Alarm`.
 
 ---
 
 ## 🛠️ Tech Stack
 
-### Frontend
--   **Framework:** React.js (Vite)
--   **Styling:** Tailwind CSS + Lucide React Icons
--   **Animations:** Framer Motion
--   **HTTP Client:** Axios
-
-### Backend
--   **Framework:** FastAPI (Python)
--   **Database:** SQLAlchemy ORM (SQLite for Dev / PostgreSQL for Prod)
--   **Authentication:** OAuth2 with JWT
--   **Geo-Spatial:** Haversine formula for distance calculations
-
-### AI & Machine Learning
--   **Model:** YOLOv8 (Ultralytics)
--   **Training:** Custom dataset for road damage detection
+| Layer | Technologies |
+|---|---|
+| **Frontend** | React 19, Vite 7, Tailwind CSS v4, React Router, Axios, Lucide Icons |
+| **Backend API** | Python 3.11+, FastAPI, SQLAlchemy 2 (Async), Pydantic Settings, OAuth2 JWT (`python-jose`, `passlib`/`bcrypt`) |
+| **Async Workers** | Celery 5, Redis 7, FastAPI `BackgroundTasks` fallback |
+| **Database & Geo** | PostgreSQL 16 + PostGIS (`ST_DWithin`, GiST), SQLite (`aiosqlite`) for lightweight dev/tests |
+| **Computer Vision** | Ultralytics YOLOv8 (`backend/models/best.pt`), Pillow, OpenCV |
+| **Testing & Infra** | Pytest, `pytest-asyncio`, `httpx`, Docker & Docker Compose, Render + Vercel configs |
 
 ---
 
-## 💻 Installation Guide
+## 🔌 API Reference
 
-### Prerequisites
--   Node.js (v16+)
--   Python (v3.10+)
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| `GET` | `/health` | Public | Health check + active task queue backend |
+| `POST` | `/report` | Public | Upload photo + `latitude`, `longitude`; returns `202` with `job_id` |
+| `GET` | `/report/status/{job_id}` | Public | Poll validation job (`pending` / `processing` / `verified` / `duplicate` / `rejected`) |
+| `GET` | `/public/nearby` | Public | Query reports within `radius` meters of `lat`, `lon` |
+| `POST` | `/token` | Public | OAuth2 password login returning JWT, `role`, and `department` |
+| `GET` | `/admin/reports` | Staff JWT | List reports (`super_admin`: all, `dept_admin`: own department) |
+| `PATCH` | `/admin/report/{report_id}/status` | Staff JWT | Update report status (department-scoped for `dept_admin`) |
+| `GET` / `POST` | `/admin/users`, `/admin/create-user` | `super_admin` | List and create department staff accounts |
+| `PATCH` / `DELETE` | `/admin/user/{username}` | `super_admin` | Update or remove department staff accounts |
 
-### 1. Clone the Repository
+---
+
+## 🚀 Quick Start
+
+### Option A: Docker Compose (Full Stack + PostGIS + Redis + Celery)
 ```bash
 git clone https://github.com/Kabirofficial/CivicLens.git
 cd CivicLens
+docker compose up --build
 ```
+- **Frontend:** `http://localhost:5173`
+- **Backend API & Docs:** `http://localhost:8000/docs`
+- **PostgreSQL + PostGIS:** `localhost:5432`
+- **Redis:** `localhost:6379`
 
-### 2. Backend Setup
+### Option B: Local Development
+
+#### 1. Backend
 ```bash
 cd backend
-# Create virtual environment
 python -m venv venv
-
-# Activate venv
-# Windows:
-venv\Scripts\activate
-# Mac/Linux:
-# source venv/bin/activate
-
-# Install dependencies
+# Windows: venv\Scripts\activate
+# macOS/Linux: source venv/bin/activate
 pip install -r requirements.txt
-
-# Start the Server
+cp .env.example .env
 uvicorn main:app --reload
 ```
-_The API will be available at `http://127.0.0.1:8000`_
 
-### 3. Frontend Setup
+#### 2. Frontend
 ```bash
-# Open a new terminal
 cd frontend
-
-# Install dependencies
 npm install
-
-# Start the Development Server
+cp .env.example .env
 npm run dev
 ```
-_The App will be available at `http://localhost:5173`_
+Open `http://localhost:5173`.
 
 ---
 
-## ⚙️ Configuration
+## 🧪 Running Tests & Benchmarks
 
-### Environment Variables
-Create a `.env` file in the `backend/` directory with the following variables:
-
-```env
-DATABASE_URL=sqlite:///./sql_app.db
-SECRET_KEY=your_secret_key_here
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=120
-SUPER_ADMIN_USER=admin
-SUPER_ADMIN_PASS=admin123
+```bash
+cd backend
+pytest -v
+python scripts/benchmark_geo.py --rows 12000 --queries 50
 ```
 
-### Mobile Testing (Local Network)
-If testing on a mobile device connected to the same WiFi:
-1.  Find your laptop's local IP (e.g., `192.168.1.5`).
-2.  Update `frontend/src/pages/CitizenHome.jsx` (and other API locations):
-    ```javascript
-    const API_URL = "http://192.168.1.5:8000";
-    ```
-3.  Run the backend on `0.0.0.0`:
-    ```bash
-    uvicorn main:app --reload --host 0.0.0.0 --port 8000
-    ```
+The integration suite in [`backend/tests/test_integration.py`](backend/tests/test_integration.py) validates:
+- Health & JWT login (`200` / `400`)
+- Unauthenticated (`401`) and cross-role (`403`) RBAC protection
+- Super-admin user CRUD & department-scoped report isolation
+- Async `POST /report` (`202 pending`) → polling `GET /report/status/{job_id}` (`verified` / `rejected`) with mocked YOLOv8
+- 100 m duplicate blocking (`duplicate` + `original_id`) and `> 100 m` / expired 7-day non-duplicate creation
+- Celery worker dispatch routing
 
 ---
 
-## 🔮 Future Roadmap
--   **Water Logging Detection:** Warn users about flooded routes.
--   **Garbage Overflow:** Detect overflowing dumpsters.
--   **Open Manhole Alerts:** Critical safety feature for pedestrians.
--   **Public Voting System:** Prioritize critical issues via upvotes.
+## ☁️ Deployment (Render + Vercel)
+
+- **Backend (Render):** Blueprint provided in [`render.yaml`](render.yaml) (FastAPI Docker service + PostgreSQL 16 database, `/health` check, and `TASK_QUEUE_BACKEND=background` for single-service free-tier deployment, or add Redis + Celery worker for distributed inference). Set `CORS_ORIGINS` to your Vercel URL.
+- **Frontend (Vercel):** Set Root Directory to `frontend`, add [`frontend/vercel.json`](frontend/vercel.json) (included for SPA routing), and configure `VITE_API_URL` to your deployed backend URL.
 
 ---
 
-## 🤝 Contributing
-1.  Fork the Project
-2.  Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3.  Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-4.  Push to the Branch (`git push origin feature/AmazingFeature`)
-5.  Open a Pull Request
+## ⚙️ Environment Variables
+
+### Backend (`backend/.env`)
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASE_URL` | `sqlite+aiosqlite:///./sql_app.db` | Async/sync DB URI (`postgres://` auto-normalized for Render/Railway) |
+| `SECRET_KEY` | `civiclens-dev-secret-change-in-prod` | JWT signing secret |
+| `SUPER_ADMIN_USER` | `admin` | Default seeded super-admin username |
+| `SUPER_ADMIN_PASS` | `admin123` | Default seeded super-admin password |
+| `TASK_QUEUE_BACKEND` | `auto` | `auto`, `celery`, or `background` |
+| `REDIS_URL` | *(empty)* | Redis broker/result URL when using Celery |
+| `CORS_ORIGINS` | `*` | Comma-separated allowed frontend origins |
+| `DUPLICATE_RADIUS_METERS` | `100.0` | Geospatial deduplication radius |
+| `DUPLICATE_WINDOW_DAYS` | `7` | Lookback window for duplicate checks |
+
+### Frontend (`frontend/.env`)
+| Variable | Default | Description |
+|---|---|---|
+| `VITE_API_URL` | `http://127.0.0.1:8000` | Base URL of the FastAPI backend |
 
 ---
 
 ## 👨‍💻 Author
-**Kabir Thayani (Jingg)**
-[GitHub Profile](https://github.com/Kabirofficial)
+**Kabir Thayani (Jingg)** · [GitHub Profile](https://github.com/Kabirofficial)
